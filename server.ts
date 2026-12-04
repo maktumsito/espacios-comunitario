@@ -1,6 +1,7 @@
 import { isPurgeableScheduleSlot } from './server/scheduleSlotCleanup';
 import { GmailConnection } from './server/gmailConnection';
-import { registerScheduledCheck, singleFlight } from './server/scheduledDispatch';
+import { registerScheduledCheck, singleFlight, checkIndependentDispatches } from './server/scheduledDispatch';
+import { createImportantEmailService, registerImportantEmailRoutes, IMPORTANT_EMAIL_CONFIG_DOC, IMPORTANT_EMAIL_STATE_DOC } from './server/importantReservationsEmail';
 import { selectDispatchReservations, isDispatchLoan as isLoan, isDispatchableReservation } from './src/utils/activityDispatchSelection';
 import express from 'express';
 import path from 'path';
@@ -439,9 +440,12 @@ async function getDocsWithRetry(colRef: any, maxRetries = 2, delayMs = 1500) {
 }
 
 // Fetch all reservations from Firestore
-async function fetchAllReservationsServer(): Promise<Reservation[]> {
+async function fetchAllReservationsServer(throwOnError = false): Promise<Reservation[]> {
   const db = getServerDb();
-  if (!db) return [];
+  if (!db) {
+    if (throwOnError) throw new Error('Firestore no disponible.');
+    return [];
+  }
   try {
     const snap = await getDocsWithRetry(collection(db, 'reservas'));
     const list: Reservation[] = [];
@@ -458,6 +462,7 @@ async function fetchAllReservationsServer(): Promise<Reservation[]> {
     } else {
       console.error('[Server] Error fetching reservations:', e);
     }
+    if (throwOnError) throw e;
     return [];
   }
 }
@@ -734,6 +739,37 @@ export function executeScheduledDispatchServer(force = false) {
   return force ? executeScheduledDispatchInternal(true) : checkScheduledDispatch();
 }
 
+function importantEmailDb() {
+  const db = getServerDb();
+  if (!db) throw new Error('Firestore no disponible.');
+  return db;
+}
+const importantEmailService = createImportantEmailService({
+  async readConfig() {
+    const snap = await getDocWithRetry(doc(importantEmailDb(), 'configuracion_sistema', IMPORTANT_EMAIL_CONFIG_DOC));
+    return snap.exists() ? (snap.data() as { data?: unknown }).data : null;
+  },
+  async writeConfig(config) {
+    await setDoc(doc(importantEmailDb(), 'configuracion_sistema', IMPORTANT_EMAIL_CONFIG_DOC), {
+      id: IMPORTANT_EMAIL_CONFIG_DOC, data: config, updatedAt: new Date().toISOString()
+    });
+  },
+  async readState() {
+    const snap = await getDocWithRetry(doc(importantEmailDb(), 'configuracion_sistema', IMPORTANT_EMAIL_STATE_DOC));
+    return snap.exists() ? (snap.data() as { data?: import('./src/utils/importantReservationsEmail').ImportantEmailState }).data || {} : {};
+  },
+  async writeState(state) {
+    await setDoc(doc(importantEmailDb(), 'configuracion_sistema', IMPORTANT_EMAIL_STATE_DOC), {
+      id: IMPORTANT_EMAIL_STATE_DOC, data: state, updatedAt: new Date().toISOString()
+    });
+  },
+  reservations: () => fetchAllReservationsServer(true),
+  send: sendEmailServer
+});
+const checkAllScheduledDispatches = singleFlight(() => checkIndependentDispatches([
+  () => executeScheduledDispatchServer(false), importantEmailService.check
+]));
+
 let schedulerInterval: NodeJS.Timeout | null = null;
 
 // Automatic backend cleanup of historical concurrency slots older than 30 days
@@ -791,7 +827,7 @@ function startBackgroundScheduler() {
 
   // Check immediately on startup (after 10 seconds warm-up to ensure Firestore connection is active)
   setTimeout(() => {
-    executeScheduledDispatchServer(false).catch(err => {
+    checkAllScheduledDispatches().catch(err => {
       console.warn('[Background Scheduler] Initial check notice:', err?.message || err);
     });
     purgeExpiredSlotsServer(30).catch(err => {
@@ -801,7 +837,7 @@ function startBackgroundScheduler() {
 
   // Periodic check every 60 seconds
   schedulerInterval = setInterval(() => {
-    executeScheduledDispatchServer(false).catch(err => {
+    checkAllScheduledDispatches().catch(err => {
       console.warn('[Background Scheduler] Periodic check notice:', err);
     });
   }, 60 * 1000);
@@ -987,7 +1023,8 @@ async function startServer() {
   });
 
   // Trigger scheduled automated dispatch manually / on-demand
-  registerScheduledCheck(app, () => process.env.EMAIL_SCHEDULER_SECRET, executeScheduledDispatchServer);
+  registerImportantEmailRoutes(app, requireAuth, importantEmailService);
+  registerScheduledCheck(app, () => process.env.EMAIL_SCHEDULER_SECRET, () => checkAllScheduledDispatches());
 
   app.post('/api/email/trigger-scheduled', requireAuth, async (req, res) => {
     try {

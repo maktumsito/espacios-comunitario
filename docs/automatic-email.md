@@ -1,5 +1,47 @@
 # Despacho sin la app abierta
 
+## Resumen automático de reservas importantes
+
+En Administración → Gmail, la sección **Correo de reservas importantes** tiene
+su propia configuración de destinatarios, días y hora de Santiago. Comienza
+desactivada, con lunes a viernes a las 08:30 y próximos 7 días incluyendo hoy.
+Agrega destinatarios, revisa la vista previa y guarda para activar.
+
+El rango puede ser desde/hasta inclusivo o próximos N días. No está limitado a
+la semana actual. Un rango fijo se vuelve a consultar en cada día programado
+hasta cambiarlo o desactivar el envío. La selección y el orden de campos se
+aplican a cada ficha: se omiten los campos sin datos, los no seleccionados y
+participantes. El correo lleva HTML y texto equivalente, sin adjuntos. Si no
+hay reservas importantes se envía un aviso; si falla la lectura de reservas,
+se reintenta sin enviar un aviso vacío.
+
+Solo se incluyen reservas marcadas con `importante: 'Sí'`, excluyendo las
+canceladas, rechazadas y eliminadas. Administradores y coordinadores pueden
+guardar y previsualizar. La vista previa usa los valores del formulario y no
+envía correos ni guarda cambios.
+
+La configuración se guarda en
+`configuracion_sistema/important_reservations_email_config` y el último envío
+en `configuracion_sistema/important_reservations_email_state`. Guardar
+preferencias no reinicia la protección de envío diario. No requiere migración;
+la ausencia de configuración equivale a desactivado.
+
+Reutiliza el temporizador y `/api/email/scheduled-check` descritos abajo;
+no necesita otra tarea de Cloud Scheduler. Los dos despachos se comprueban de
+forma independiente: el fallo de uno no impide ejecutar el otro. Cada uno
+conserva su registro diario, de modo que un reintento omite el ya enviado.
+Se mantienen las limitaciones de instancia única y persistencia posterior al
+envío: una caída después de entregar pero antes de guardar el estado puede
+producir un duplicado.
+
+Rutas autenticadas (Administrador o Coordinador):
+`GET/POST /api/email/important-reservations/config` y
+`POST /api/email/important-reservations/preview`. Las operaciones POST reciben
+la configuración completa; la vista previa devuelve asunto, HTML, texto, rango
+y total, sin exponer campos de reservas no seleccionados.
+
+## Programador externo y planillas
+
 Cloud Run con mínimo cero y CPU por solicitud no garantiza temporizadores cuando
 no hay visitas. Un programador externo debe llamar por HTTPS a
 `POST /api/email/scheduled-check` y esperar la respuesta del servidor.
