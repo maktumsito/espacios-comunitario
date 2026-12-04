@@ -107,6 +107,8 @@ export interface AppModalsContainerProps {
   onCloseConflictReport: () => void;
 
   // Print Modal
+  printReservations?: Reservation[];
+  printFilterDescription?: string;
   isGlobalPrintModalOpen: boolean;
   globalPrintInitialDate?: string;
   onClosePrintModal: () => void;
@@ -179,6 +181,8 @@ export const AppModalsContainer: React.FC<AppModalsContainerProps> = ({
   conflictReportData,
   onCloseConflictReport,
 
+  printReservations,
+  printFilterDescription,
   isGlobalPrintModalOpen,
   globalPrintInitialDate,
   onClosePrintModal,
@@ -302,6 +306,8 @@ export const AppModalsContainer: React.FC<AppModalsContainerProps> = ({
             reservations={reservations}
             spaces={spaces}
             initialDate={globalPrintInitialDate}
+            filteredReservations={printReservations}
+            filterDescription={printFilterDescription}
           />
         </Suspense>
       )}

@@ -34,6 +34,9 @@ interface PrintScheduleModalProps {
   isOpen: boolean;
   onClose: () => void;
   reservations: Reservation[];
+  /** Filtered source across dates; an empty array intentionally yields no candidates. */
+  filteredReservations?: Reservation[];
+  filterDescription?: string;
   spaces?: SpaceInfo[];
   initialDate?: string;
 }
@@ -59,6 +62,8 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
   isOpen,
   onClose,
   reservations,
+  filteredReservations,
+  filterDescription,
   spaces = SPACES_LIST,
   initialDate
 }) => {
@@ -78,6 +83,11 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!isOpen) setExcludedIds(new Set());
+  }, [isOpen]);
+  const sourceReservations = filteredReservations ?? reservations;
 
   const reportRef = useRef<HTMLDivElement>(null);
 
@@ -116,11 +126,15 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
   }, [spaces]);
 
   // Active reservations on selected date
-  const dailyReservations = useMemo(() => {
-    return reservations.filter((r) => {
+  const dailyCandidates = useMemo(() => {
+    return sourceReservations.filter((r) => {
       return r.fecha === selectedDateStr;
     });
-  }, [reservations, selectedDateStr]);
+  }, [sourceReservations, selectedDateStr]);
+  const dailyReservations = useMemo(
+    () => dailyCandidates.filter(r => !excludedIds.has(r.id)),
+    [dailyCandidates, excludedIds]
+  );
 
   // Group reservations by space
   const reservationsBySpace = useMemo(() => {
@@ -175,13 +189,13 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
   }, [orderedSpaceNames, reservationsBySpace, onlyOccupiedSpaces]);
 
   // Calculate Important Reservations within next 3 days window
-  const importantUpcomingReservations = useMemo(() => {
+  const importantCandidates = useMemo(() => {
     if (!include3DaysImportant) return [];
     try {
       const start = startOfDay(targetDate);
       const end = endOfDay(addDays(targetDate, 3));
 
-      return reservations
+      return sourceReservations
         .filter((r) => {
           if (r.importante !== 'Sí') return false;
           if (!r.fecha) return false;
@@ -196,7 +210,32 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
     } catch {
       return [];
     }
-  }, [reservations, targetDate, include3DaysImportant]);
+  }, [sourceReservations, targetDate, include3DaysImportant]);
+
+  const importantUpcomingReservations = useMemo(
+    () => importantCandidates.filter(r => !excludedIds.has(r.id)),
+    [importantCandidates, excludedIds]
+  );
+  const selectableReservations = useMemo(() => {
+    const byId = new Map([...dailyCandidates, ...importantCandidates].map(r => [r.id, r]));
+    return [...byId.values()].sort((a, b) =>
+      a.fecha.localeCompare(b.fecha) || a.horaInicio.localeCompare(b.horaInicio) || a.espacio.localeCompare(b.espacio)
+    );
+  }, [dailyCandidates, importantCandidates]);
+  const includedCount = selectableReservations.filter(r => !excludedIds.has(r.id)).length;
+  const canGenerate = includedCount > 0;
+  const isBusy = isGeneratingPdf || isPrinting;
+  const toggleReservation = (id: string) => setExcludedIds(previous => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  const selectAll = (include: boolean) => setExcludedIds(previous => {
+    const next = new Set(previous);
+    selectableReservations.forEach(r => include ? next.delete(r.id) : next.add(r.id));
+    return next;
+  });
 
   // Generate clean standalone HTML document (using strict hex colors, zero external css dependencies)
   const buildStandaloneHtml = () => {
@@ -614,7 +653,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
 
   // 1. Direct Native Vector PDF Generator
   const handleDownloadPdf = async () => {
-    if (isGeneratingPdf) return;
+    if (isBusy || !canGenerate) return;
     setIsGeneratingPdf(true);
     setFeedbackMessage('Generando PDF oficial vectorizado...');
 
@@ -634,7 +673,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
 
   // Reserve the popup during the user gesture, before asynchronous library loading.
   const handlePrintDirect = async () => {
-    if (isPrinting) return;
+    if (isBusy || !canGenerate) return;
     setIsPrinting(true);
     setFeedbackMessage('Abriendo diálogo de impresión...');
     let printWin: Window | null = null;
@@ -668,6 +707,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
 
   // 3. Open in Clean New Tab (Guaranteed to work in any browser)
   const handleOpenNewTabPrint = () => {
+    if (isBusy || !canGenerate) return;
     try {
       const htmlContent = buildStandaloneHtml();
       const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
@@ -689,6 +729,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
 
   // 4. Download Standalone HTML file
   const handleDownloadHtml = () => {
+    if (isBusy || !canGenerate) return;
     try {
       const htmlContent = buildStandaloneHtml();
       const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
@@ -749,7 +790,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
             <button
               id="btn-download-pdf-direct"
               onClick={handleDownloadPdf}
-              disabled={isGeneratingPdf}
+              disabled={isBusy || !canGenerate}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md transition flex items-center space-x-2 cursor-pointer disabled:opacity-50"
             >
               {isGeneratingPdf ? (
@@ -764,7 +805,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
             <button
               id="btn-trigger-print-dialog"
               onClick={handlePrintDirect}
-              disabled={isPrinting}
+              disabled={isBusy || !canGenerate}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md transition flex items-center space-x-2 cursor-pointer disabled:opacity-50"
             >
               {isPrinting ? (
@@ -794,7 +835,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
         )}
 
         {/* Configuration Bar (Hidden during print) */}
-        <div className="no-print px-5 py-3 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
+        <fieldset disabled={isBusy} className="no-print m-0 min-w-0 px-5 py-3 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
           {/* Date Selector */}
           <div className="flex items-center space-x-2">
             <button
@@ -850,15 +891,43 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
               </span>
             </label>
           </div>
-        </div>
+        </fieldset>
 
-        {/* Scrollable Document Preview Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-200/60 flex justify-center">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-200/60 flex flex-col items-center">
+          {/* Selection controls stay outside reportRef and all exported documents. */}
+          <fieldset aria-label="Personalizar reservas de la planilla" disabled={isBusy} className="no-print m-0 mb-4 w-full max-w-[800px] shrink-0 min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">Reservas incluidas</h3>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => selectAll(true)} className="min-h-11 rounded-lg px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50">Seleccionar todas</button>
+                <button type="button" onClick={() => selectAll(false)} className="min-h-11 rounded-lg px-3 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">Desmarcar todas</button>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600">Desmarca las reservas que quieras excluir de esta planilla. Las reservas se mantienen en el sistema.</p>
+            {filterDescription && <p className="mt-1 text-xs text-blue-800">Filtros: {filterDescription}</p>}
+            <p role="status" className="mt-2 text-xs font-semibold text-slate-700">{includedCount} de {selectableReservations.length} incluidas · {selectableReservations.length - includedCount} excluidas</p>
+            <div className="mt-2 max-h-40 overflow-y-auto overscroll-contain rounded-lg border border-slate-200">
+              {selectableReservations.map(r => (
+                <label key={r.id} className="flex min-h-11 cursor-pointer items-start gap-3 border-b border-slate-100 px-3 py-2 last:border-0 hover:bg-slate-50">
+                  <input type="checkbox" checked={!excludedIds.has(r.id)} onChange={() => toggleReservation(r.id)}
+                    aria-label={`Incluir ${r.descripcion || r.tipoActividad}, ${r.fecha}, ${r.horaInicio}, ${r.espacio}, ${r.responsable}`}
+                    className="mt-1 h-4 w-4 shrink-0 accent-blue-600" />
+                  <span className="min-w-0 text-xs text-slate-700">
+                    <span className="block break-words font-semibold">{r.descripcion || r.tipoActividad}</span>
+                    <span className="block break-words">{formatDateDDMMYYYY(r.fecha)} · {r.horaInicio}–{r.horaFin} · {r.espacio} · {r.responsable}</span>
+                  </span>
+                </label>
+              ))}
+              {selectableReservations.length === 0 && <p className="p-3 text-xs text-slate-500">No hay reservas para la fecha y los filtros seleccionados.</p>}
+            </div>
+            {!canGenerate && <p role="alert" className="mt-2 text-xs font-semibold text-amber-800">Selecciona al menos una reserva para generar la planilla.</p>}
+          </fieldset>
+
           {/* Exact Printable Paper Document Matching PDF */}
           <div
             id="printable-schedule-report"
             ref={reportRef}
-            className="w-full max-w-[800px] bg-white p-6 sm:p-10 shadow-lg text-slate-900 font-sans border border-slate-300 print:shadow-none print:border-none print:p-0 print:m-0"
+            className="w-full max-w-[800px] shrink-0 bg-white p-6 sm:p-10 shadow-lg text-slate-900 font-sans border border-slate-300 print:shadow-none print:border-none print:p-0 print:m-0"
           >
             {/* Header Document Block */}
             <div className="mb-2">
@@ -1065,6 +1134,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
             {/* Open in new window option */}
             <button
               onClick={handleOpenNewTabPrint}
+              disabled={isBusy || !canGenerate}
               title="Abrir reporte en nueva ventana con botón de impresión directa"
               className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition flex items-center space-x-1.5 cursor-pointer"
             >
@@ -1075,6 +1145,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
             {/* Download Standalone HTML */}
             <button
               onClick={handleDownloadHtml}
+              disabled={isBusy || !canGenerate}
               title="Descargar archivo HTML autocontenido"
               className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition flex items-center space-x-1.5 cursor-pointer"
             >
@@ -1085,7 +1156,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
             {/* Direct Vector PDF Download Button */}
             <button
               onClick={handleDownloadPdf}
-              disabled={isGeneratingPdf}
+              disabled={isBusy || !canGenerate}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
             >
               {isGeneratingPdf ? (
@@ -1099,7 +1170,7 @@ export const PrintScheduleModal: React.FC<PrintScheduleModalProps> = ({
             {/* Primary Print Button */}
             <button
               onClick={handlePrintDirect}
-              disabled={isPrinting}
+              disabled={isBusy || !canGenerate}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
             >
               {isPrinting ? (

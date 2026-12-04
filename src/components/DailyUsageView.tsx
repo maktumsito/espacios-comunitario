@@ -437,6 +437,14 @@ const DailyUsageViewComponent: React.FC<DailyUsageViewProps> = ({
     });
   }, [rawDayReservations, searchQuery]);
 
+  const printReservations = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (!query) return reservations;
+    return reservations.filter(r => [r.descripcion, r.responsable, r.espacio, r.tipoActividad].some(value =>
+      (value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(query)
+    ));
+  }, [reservations, searchQuery]);
+
   // Normalize, map and assemble spaces preserving user's customized column order (respecting active space filters)
   const activeSpaces = useMemo(() => {
     let list: SpaceInfo[] = [...(localSpaces && localSpaces.length > 0 ? localSpaces : (spaces && spaces.length > 0 ? spaces : SPACES_LIST))];
@@ -1819,6 +1827,12 @@ const DailyUsageViewComponent: React.FC<DailyUsageViewProps> = ({
             reservations={reservations}
             spaces={spaces}
             initialDate={dateStr}
+            filteredReservations={printReservations}
+            filterDescription={[
+              ...activeFilterDescriptions,
+              globalFilters?.fechaDesde && `Desde: ${globalFilters.fechaDesde}`,
+              globalFilters?.fechaHasta && `Hasta: ${globalFilters.fechaHasta}`
+            ].filter(Boolean).join(' · ')}
           />
         </Suspense>
       )}

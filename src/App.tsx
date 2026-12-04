@@ -1401,6 +1401,17 @@ export default function App() {
 
       {/* Container modularizado para todos los modales auxiliares de la aplicación */}
       <AppModalsContainer
+        printReservations={filteredReservations}
+        printFilterDescription={hasActiveFilters ? [
+          filters.search.trim() && `Búsqueda: ${filters.search.trim()}`,
+          filters.espacio && `Espacio: ${filters.espacio}`,
+          filters.tipoActividad && `Tipo: ${filters.tipoActividad}`,
+          filters.fechaDesde && `Desde: ${filters.fechaDesde}`,
+          filters.fechaHasta && `Hasta: ${filters.fechaHasta}`,
+          filters.soloRecurrentes && 'Series recurrentes',
+          filters.soloImportantes && 'Solo importantes',
+          filters.soloConTopamiento && 'Con topamiento'
+        ].filter(Boolean).join(' · ') : undefined}
         currentUser={currentUser}
         reservations={reservations}
         spaces={spaces}

@@ -5,6 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PrintScheduleModal } from '../PrintScheduleModal';
 import { loadPdfLibraries } from '../../utils/loadPdfLibraries';
 import { showPrintBlob } from '../../utils/printWindow';
+import type { Reservation } from '../../types';
+
+const reservations: Reservation[] = [{
+  id: 'print-test', fecha: '2026-09-22', horaInicio: '09:00', horaFin: '10:00',
+  espacio: 'SALA 2', responsable: 'Ana', tipoActividad: 'Taller', descripcion: 'Taller', actividadRecurrente: 'No'
+}];
 
 vi.mock('../../utils/loadPdfLibraries', () => ({ loadPdfLibraries: vi.fn() }));
 vi.mock('../../utils/printWindow', () => ({ showPrintBlob: vi.fn() }));
@@ -17,7 +23,7 @@ describe('Print actions', () => {
     const popup = { closed: false, close: vi.fn(), addEventListener: vi.fn(), print: vi.fn() };
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    render(<PrintScheduleModal isOpen onClose={() => {}} reservations={[]} initialDate="2026-09-22" />);
+    render(<PrintScheduleModal isOpen onClose={() => {}} reservations={reservations} initialDate="2026-09-22" />);
     expect(loadPdfLibraries).not.toHaveBeenCalled();
     const print = screen.getAllByRole('button', { name: /^Imprimir$/i })[0];
     fireEvent.click(print);
@@ -32,7 +38,7 @@ describe('Print actions', () => {
   it('uses native printing when popups are blocked without generating unused PDFs', () => {
     vi.spyOn(window, 'open').mockReturnValue(null);
     const print = vi.spyOn(window, 'print').mockImplementation(() => {});
-    render(<PrintScheduleModal isOpen onClose={() => {}} reservations={[]} initialDate="2026-09-22" />);
+    render(<PrintScheduleModal isOpen onClose={() => {}} reservations={reservations} initialDate="2026-09-22" />);
     fireEvent.click(screen.getAllByRole('button', { name: /^Imprimir$/i })[0]);
     expect(print).toHaveBeenCalledOnce();
     expect(loadPdfLibraries).not.toHaveBeenCalled();
