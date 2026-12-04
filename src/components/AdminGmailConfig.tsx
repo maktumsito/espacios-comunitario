@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { ImportantReservationsEmailConfig } from './ImportantReservationsEmailConfig';
+import { canManageMasterConfig } from '../services/authService';
 import {
   Mail,
   Send,
@@ -357,6 +359,7 @@ export const AdminGmailConfig: React.FC<AdminGmailConfigProps> = ({
 
   return (
     <div className="space-y-6">
+      {canManageMasterConfig(currentUser) && <ImportantReservationsEmailConfig />}
       {/* Header & Main Dispatch Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
